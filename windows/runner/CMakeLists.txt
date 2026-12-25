@@ -38,3 +38,20 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Personal Vault Rust crypto core. Build it first with:
+#   .\scripts\build_rust_windows.ps1
+# Fail at CMake configure time rather than producing an app that launches but
+# cannot initialize/unlock a vault because the FFI DLL is absent.
+set(PVAULT_RUST_DLL
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../native/artifacts/windows/x64/vault_crypto_core.dll")
+if(NOT EXISTS "${PVAULT_RUST_DLL}")
+  message(FATAL_ERROR
+    "Personal Vault Rust crypto DLL is missing: ${PVAULT_RUST_DLL}. "
+    "Run scripts/build_rust_windows.ps1 before building the Windows app.")
+endif()
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${PVAULT_RUST_DLL}"
+    "$<TARGET_FILE_DIR:${BINARY_NAME}>/vault_crypto_core.dll"
+  VERBATIM)

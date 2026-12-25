@@ -1,0 +1,19 @@
+[package]
+name = "vault_crypto_core"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.75"
+license = "UNLICENSED"
+description = "Vetted primitive wrapper for Personal Digital Vault"
+
+[lib]
+name = "vault_crypto_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+aes-gcm = { version = "0.10", features = ["aes"] }
+argon2 = "0.5"
+hkdf = "0.12"
+rand = "0.8"
+sha2 = "0.10"
+zeroize = { version = "1.7", features = ["zeroize_derive"] }

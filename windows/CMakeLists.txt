@@ -55,6 +55,11 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+# Temporary compatibility workaround for MSVC 14.51+
+# local_auth_windows uses deprecated experimental coroutines.
+add_compile_definitions(
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+)
 include(flutter/generated_plugins.cmake)
 
 

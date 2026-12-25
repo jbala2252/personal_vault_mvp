@@ -1,0 +1,138 @@
+name: native-security
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'rust/**'
+      - 'lib/core/**'
+      - 'lib/storage/**'
+      - 'scripts/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/native-security.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'lib/core/**'
+      - 'lib/storage/**'
+      - 'scripts/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/native-security.yml'
+jobs:
+  rust-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace --manifest-path rust/Cargo.toml
+      - run: cargo clippy --workspace --manifest-path rust/Cargo.toml --all-targets
+
+  linux-rust-and-runtime-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p vault_crypto_core --manifest-path rust/Cargo.toml
+      - run: bash scripts/verify_rust_exports.sh rust/target/release/libvault_crypto_core.so
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - name: Run Rust FFI and SQLCipher/FTS5 integration tests
+        env:
+          PVAULT_TEST_LIBRARY: ${{ github.workspace }}/rust/target/release/libvault_crypto_core.so
+        run: flutter test
+
+  android-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+      - run: cargo install cargo-ndk --locked
+      - run: bash scripts/build_rust_android.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --platforms=android .
+      - run: bash scripts/package_rust_android.sh
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - name: Verify Android APK contains Rust ABI libraries
+        shell: bash
+        run: |
+          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep -q 'lib/arm64-v8a/libvault_crypto_core.so'
+          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep -q 'lib/armeabi-v7a/libvault_crypto_core.so'
+          unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep -q 'lib/x86_64/libvault_crypto_core.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-android
+          path: native/artifacts/android/**
+
+  windows-rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - shell: pwsh
+        run: ./scripts/build_rust_windows.ps1
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --platforms=windows .
+      - shell: pwsh
+        run: Add-Content -Path windows/runner/CMakeLists.txt -Value 'include("${CMAKE_CURRENT_SOURCE_DIR}/../../native/packaging/windows_runner.cmake")'
+      - run: flutter pub get
+      - name: Run Rust FFI and SQLCipher/FTS5 integration tests
+        env:
+          PVAULT_TEST_LIBRARY: ${{ github.workspace }}/native/artifacts/windows/x64/vault_crypto_core.dll
+        run: flutter test
+      - run: flutter build windows --debug
+      - shell: pwsh
+        run: if (!(Test-Path 'build/windows/x64/runner/Debug/vault_crypto_core.dll')) { throw 'Rust DLL missing from Windows runner output.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-windows-x64
+          path: native/artifacts/windows/x64/**
+
+  macos-rust:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: bash scripts/build_rust_macos.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --platforms=macos .
+      - run: flutter pub get
+      - name: Run Rust FFI and SQLCipher/FTS5 integration tests
+        env:
+          PVAULT_TEST_LIBRARY: ${{ github.workspace }}/native/artifacts/macos/libvault_crypto_core.dylib
+        run: flutter test
+      - run: flutter build macos --debug
+      - run: bash scripts/embed_rust_macos.sh build/macos/Build/Products/Debug/personal_vault.app
+      - run: test -f build/macos/Build/Products/Debug/personal_vault.app/Contents/Frameworks/libvault_crypto_core.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-macos-universal
+          path: native/artifacts/macos/**
+
+  flutter-sqlcipher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+      - run: flutter test

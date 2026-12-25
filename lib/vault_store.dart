@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-/// Stores only the encrypted envelope in the application's private directory.
+/// Stores only the encrypted unlock/recovery envelope in the application's private directory.
+/// Entry records live in the SQLCipher database; this file is not a full backup.
 class VaultStore {
   static const _fileName = 'personal-vault.pvault';
 
@@ -18,7 +19,9 @@ class VaultStore {
   Future<Map<String, dynamic>> readEnvelope() async {
     final file = await _vaultFile();
     final decoded = jsonDecode(await file.readAsString());
-    if (decoded is! Map) throw const FormatException('Vault file is malformed.');
+    if (decoded is! Map) {
+      throw const FormatException('Vault file is malformed.');
+    }
     return Map<String, dynamic>.from(decoded);
   }
 

@@ -10,17 +10,21 @@ import 'vault_crypto.dart';
 /// in the operating system's protected credential store; it never stores the
 /// master password and must never be copied to Google Drive or backups.
 ///
-/// Android uses biometric-protected secure storage. macOS and Windows perform
-/// native local authentication before reading their OS-protected secret store.
+/// Android and Windows authenticate on every enable/unlock attempt. Android
+/// allows the system device credential (PIN/pattern/password) as well as
+/// enrolled biometrics. Windows delegates to Windows Hello. macOS requires
+/// biometric authentication. The vault key is stored only in OS-backed secure
+/// storage and is never included in portable backups.
 class DeviceUnlock {
   static const _keyName = 'personal_vault.device_wrapped_vault_key.v1';
 
   final LocalAuthentication _auth = LocalAuthentication();
+  // Authentication is performed explicitly through local_auth before any
+  // secret is read or written. Use the normal Android Keystore-backed secure
+  // storage here to avoid relying on a storage-plugin biometric prompt that
+  // may not be invoked consistently across Android versions.
   final FlutterSecureStorage _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions.biometric(
-      enforceBiometrics: true,
-      biometricPromptTitle: 'Unlock Personal Vault',
-    ),
+    aOptions: AndroidOptions(),
   );
 
   Future<bool> get isSupported async {
@@ -29,8 +33,13 @@ class DeviceUnlock {
         return false;
       }
       final supported = await _auth.isDeviceSupported();
-      final biometrics = await _auth.canCheckBiometrics;
-      return supported && biometrics;
+      if (!supported) return false;
+
+      // Device-credential fallback (PIN/pattern/password) is permitted on
+      // Android and Windows, so do not require a biometric sensor/enrollment.
+      if (Platform.isWindows || Platform.isAndroid) return true;
+
+      return await _auth.canCheckBiometrics;
     } catch (_) {
       return false;
     }
@@ -44,18 +53,31 @@ class DeviceUnlock {
     }
   }
 
+  Future<bool> _authenticate(String reason) {
+    if (Platform.isWindows || Platform.isAndroid) {
+      // Ask the OS to authenticate using biometrics OR the configured device
+      // credential. Crucially, this is called on every unlock attempt.
+      return _auth.authenticate(
+        localizedReason: reason,
+        biometricOnly: false,
+        persistAcrossBackgrounding: true,
+      );
+    }
+    return _auth.authenticate(
+      localizedReason: reason,
+      biometricOnly: true,
+      persistAcrossBackgrounding: true,
+    );
+  }
+
   Future<void> enable(VaultSession session) async {
     if (!await isSupported) {
       throw StateError('Biometric or device authentication is not available.');
     }
-    if (!Platform.isAndroid) {
-      final ok = await _auth.authenticate(
-        localizedReason: 'Protect Personal Vault on this device',
-        biometricOnly: true,
-        persistAcrossBackgrounding: true,
-      );
-      if (!ok) throw StateError('Device authentication was cancelled.');
-    }
+    final ok = await _authenticate(
+      'Protect Personal Vault on this device',
+    );
+    if (!ok) throw StateError('Device authentication was cancelled.');
     await _storage.write(
       key: _keyName,
       value: base64UrlEncode(session.vaultKeyBytes),
@@ -63,18 +85,20 @@ class DeviceUnlock {
   }
 
   Future<List<int>> unlock() async {
-    if (!Platform.isAndroid) {
-      final ok = await _auth.authenticate(
-        localizedReason: 'Authenticate to unlock Personal Vault',
-        biometricOnly: true,
-        persistAcrossBackgrounding: true,
-      );
-      if (!ok) throw StateError('Device authentication was cancelled.');
-    }
+    // Never return the stored vault key until the operating system confirms
+    // the user's identity for this specific unlock attempt.
+    final ok = await _authenticate(
+      'Authenticate to unlock Personal Vault',
+    );
+    if (!ok) throw StateError('Device authentication was cancelled.');
     final encoded = await _storage.read(key: _keyName);
-    if (encoded == null) throw StateError('Device unlock has not been enabled.');
+    if (encoded == null) {
+      throw StateError('Device unlock has not been enabled.');
+    }
     final bytes = base64Url.decode(base64Url.normalize(encoded));
-    if (bytes.length != 32) throw const FormatException('Invalid device key data.');
+    if (bytes.length != 32) {
+      throw const FormatException('Invalid device key data.');
+    }
     return bytes;
   }
 

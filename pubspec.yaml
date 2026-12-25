@@ -1,21 +1,29 @@
 name: personal_vault
 description: A local-first encrypted personal secrets vault.
 publish_to: 'none'
-version: 0.3.0+3
+version: 0.7.0+7
 environment:
   sdk: '>=3.10.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.14.0
+  ffi: ^2.1.4
   cryptography: ^2.9.0
   path_provider: ^2.1.5
   uuid: ^4.5.1
   local_auth: ^3.0.2
   flutter_secure_storage: ^11.2.0
-  file_picker: ^13.6.0
+  file_picker: 13.6.0
+  sqlite3: 3.9.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
 flutter:
   uses-material-design: true
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
